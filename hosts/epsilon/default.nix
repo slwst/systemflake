@@ -89,6 +89,14 @@
     steam.enable = true;
     simRig.enable = true;
 
+    # HTC Vive on lighthouse. SteamVR stays the OpenXR runtime because its
+    # direct-mode DRM lease is the confirmed-working path on this GPU; flip
+    # runtime to "monado" to try the FOSS stack.
+    vr = {
+      enable = true;
+      runtime = "steamvr";
+    };
+
     #ai.enable = true;
 
     virtualization = {

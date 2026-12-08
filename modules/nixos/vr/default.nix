@@ -1,0 +1,152 @@
+{
+  config,
+  pkgs,
+  lib,
+  ...
+}:
+with lib; let
+  cfg = config.modules.nixos.vr;
+  nvidia = config.modules.nixos.hardware.nvidia.enable;
+in {
+  options.modules.nixos.vr = {
+    enable = mkEnableOption "OpenXR runtime support (SteamVR or Monado)";
+
+    runtime = mkOption {
+      type = types.enum ["steamvr" "monado"];
+      default = "steamvr";
+      description = ''
+        Which OpenXR runtime an application gets when it asks for "the" runtime.
+
+        `steamvr` leaves SteamVR to register itself: it writes both
+        `~/.config/openxr/1/active_runtime.json` and the `.i686` variant on
+        every run and puts them back whenever something else wins, so this
+        module only makes sure applications can *reach* that registration from
+        inside Steam's sandbox. This is the confirmed-working path on epsilon's
+        Vive, which needs SteamVR's direct-mode DRM lease.
+
+        `monado` runs the FOSS runtime as a user service and registers it
+        system-wide in `/etc/xdg/openxr/1`, overriding SteamVR's per-user
+        registration on service start. Lighthouse tracking still wants SteamVR
+        *installed* (see `lighthouse`), just not running as the runtime.
+
+        Monado's closure substitutes cleanly from cache.nixos.org (measured
+        2026-12-07: 7 paths, 144 MiB, nothing built locally). That is only true
+        because flake.nix no longer sets `cudaSupport` package-set-wide - with
+        it on, this switch meant local builds of cudnn, nccl, openvino,
+        onnxruntime, opencv, monado and basalt-monado. If someone turns global
+        CUDA back on, expect hours here.
+      '';
+    };
+
+    lighthouse = mkOption {
+      type = types.bool;
+      default = true;
+      description = ''
+        Use SteamVR's closed-source lighthouse driver for base-station tracking
+        instead of Monado's libsurvive, which upstream still describes as not
+        giving the best results on all hardware. Needs SteamVR installed. Only
+        consulted when `runtime = "monado"`.
+      '';
+    };
+
+    openvrCompat = mkOption {
+      type = types.bool;
+      default = cfg.runtime == "monado";
+      description = ''
+        Install xrizer, which implements OpenVR on top of OpenXR. Monado speaks
+        only OpenXR, so genuinely OpenVR titles (VRChat, Resonite) and anything
+        under Proton - which checks for OpenVR before it will expose OpenXR -
+        need this. Pointless under `runtime = "steamvr"`, which ships the real
+        OpenVR. The user-side half is `modules.vr` in home-manager, which owns
+        `~/.config/openvr/openvrpaths.vrpath`.
+      '';
+    };
+  };
+
+  config = mkIf cfg.enable (mkMerge [
+    {
+      # Access rules for headsets, base stations and controllers that
+      # hardware.steam-hardware does not cover.
+      services.udev.packages = [pkgs.xr-hardware];
+
+      # Makes a system-installed runtime manifest discoverable at
+      # /run/current-system/sw/share/openxr, which is on the default
+      # XDG_DATA_DIRS. services.monado sets this too; it is idempotent.
+      environment.pathsToLink = ["/share/openxr"];
+
+      environment.systemPackages = with pkgs;
+        [
+          # hello_xr, openxr_runtime_list and openxr_runtime_list_json: the
+          # first things to run when a title claims there is no runtime. Note
+          # that openxr_runtime_list from a terminal reads a *different* config
+          # than the same call inside pressure-vessel, which is the problem the
+          # session variable below exists to solve.
+          openxr-loader
+        ]
+        ++ optional cfg.openvrCompat xrizer;
+
+      # pressure-vessel does not bind the OpenXR config into the container, so
+      # every OpenXR title launched from Steam reports "no runtime" without
+      # this, however correct the registration on the host is. Upstream sets it
+      # through `pkgs.steam.override { extraProfile = ...; }`, but
+      # modules/nixos/steam/default.nix already owns programs.steam.package and
+      # two definitions of that option would collide, so it goes in the session
+      # environment instead - only pressure-vessel reads it, so leaking it to
+      # every process costs nothing.
+      environment.sessionVariables.PRESSURE_VESSEL_IMPORT_OPENXR_1_RUNTIMES = "1";
+    }
+
+    (mkIf (cfg.runtime == "monado") {
+      services.monado = {
+        enable = true;
+
+        # Writes /etc/xdg/openxr/1/active_runtime.json ...
+        defaultRuntime = true;
+        # ... which a leftover ~/.config/openxr/1/active_runtime.json silently
+        # overrides, and SteamVR has almost certainly left one behind.
+        # forceDefaultRuntime makes the service re-point that file at Monado's
+        # manifest on every start, which is the only thing that reliably wins.
+        forceDefaultRuntime = true;
+
+        # cap_sys_nice on monado-service, for the compute compositor's
+        # reprojection. Inert on NVIDIA, where async reprojection cannot work
+        # at all - that needs the AMD-only cap_sys_nice_begone kernel patch.
+        highPriority = true;
+      };
+
+      # Expanded by the shell that sources /etc/set-environment, not by Nix.
+      # Without the compositor socket bound read-write into the container, a
+      # Steam title finds the Monado manifest and then fails to connect to the
+      # service behind it.
+      environment.sessionVariables.PRESSURE_VESSEL_FILESYSTEMS_RW = "\${XDG_RUNTIME_DIR}/monado_comp_ipc";
+
+      systemd.user.services.monado.environment =
+        {
+          # Stop the service once the last OpenXR client disconnects.
+          # monado.socket starts it again on the next connection, so a VR
+          # session begins and ends with the application rather than with a
+          # login.
+          IPC_EXIT_WHEN_IDLE = "1";
+        }
+        // optionalAttrs cfg.lighthouse {
+          STEAMVR_LH_ENABLE = "1";
+        }
+        // optionalAttrs nvidia {
+          # Monado's Wayland direct mode. Without it the compositor takes the
+          # X11 path and dies in vkAcquireXlibDisplayEXT under a Wayland
+          # session.
+          XRT_COMPOSITOR_FORCE_WAYLAND_DIRECT = "1";
+
+          # Deliberately NOT set, though upstream recommends both for NVIDIA
+          # head-movement latency:
+          #   XRT_COMPOSITOR_USE_PRESENT_WAIT = "1";
+          #   U_PACING_COMP_TIME_FRACTION_PERCENT = "90";
+          # vkWaitForPresent is exactly what times out on this host when the
+          # display pixel-clock budget is oversubscribed (the SteamVR -203
+          # chain), so turning present-wait on in Monado only buys a second way
+          # to hit the same wall. Try them with the desktop refresh rates
+          # already dropped, if at all.
+        };
+    })
+  ]);
+}

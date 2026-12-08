@@ -12,6 +12,7 @@
     ./modules/programs
     ./modules/desktop
     ./modules/ai
+    ./modules/vr
   ];
   config.modules = {
     windowManager.hyprland.enable = true;
