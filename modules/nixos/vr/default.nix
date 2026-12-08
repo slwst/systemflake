@@ -85,15 +85,9 @@ in {
         ]
         ++ optional cfg.openvrCompat xrizer;
 
-      # pressure-vessel does not bind the OpenXR config into the container, so
-      # every OpenXR title launched from Steam reports "no runtime" without
-      # this, however correct the registration on the host is. Upstream sets it
-      # through `pkgs.steam.override { extraProfile = ...; }`, but
-      # modules/nixos/steam/default.nix already owns programs.steam.package and
-      # two definitions of that option would collide, so it goes in the session
-      # environment instead - only pressure-vessel reads it, so leaking it to
-      # every process costs nothing.
-      environment.sessionVariables.PRESSURE_VESSEL_IMPORT_OPENXR_1_RUNTIMES = "1";
+      # PRESSURE_VESSEL_IMPORT_OPENXR_1_RUNTIMES is set in the Monado block
+      # below, not here. It is actively harmful under SteamVR - see the note
+      # there, which records what it did on this host.
     }
 
     (mkIf (cfg.runtime == "monado") {
@@ -113,6 +107,28 @@ in {
         # at all - that needs the AMD-only cap_sys_nice_begone kernel patch.
         highPriority = true;
       };
+
+      # pressure-vessel does not bind the OpenXR config into the container, so
+      # a Steam title cannot see a host runtime without this. It is scoped to
+      # Monado because of what it does: pressure-vessel mounts a fresh tmpfs
+      # over ~/.config/openxr/1 inside every SLR container and writes the
+      # converted manifests into it.
+      #
+      # Measured on epsilon 2026-12-08 with runtime = "steamvr" and this set
+      # package-wide: that tmpfs came up EMPTY (mount 1745, tmpfs over
+      # /home/slwst/.config/openxr/1 in vrmonitor's namespace), so SteamVR's
+      # own UI - which runs under SLR sniper too - read its own config dir,
+      # found nothing, and raised
+      # DismissableWarning_OpenXRDefaultRuntimePrompt "The OpenXR runtime is
+      # not currently set." The host symlink was correct throughout. Under
+      # SteamVR the variable therefore hides the runtime instead of exposing
+      # it, and SteamVR does not need it: wineopenxr reaches vrclient directly.
+      #
+      # Upstream sets it through `pkgs.steam.override { extraProfile = ...; }`,
+      # but modules/nixos/steam/default.nix already owns programs.steam.package
+      # and two definitions of that option would collide, so it goes in the
+      # session environment instead - only pressure-vessel reads it.
+      environment.sessionVariables.PRESSURE_VESSEL_IMPORT_OPENXR_1_RUNTIMES = "1";
 
       # Expanded by the shell that sources /etc/set-environment, not by Nix.
       # Without the compositor socket bound read-write into the container, a
