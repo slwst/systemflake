@@ -48,8 +48,20 @@
       config = {
         allowBroken = true;
         allowUnfree = true;
-        cudaSupport = true;
-        cudaCapabilities = [ "8.9" ];
+        # cudaSupport is deliberately NOT set package-set-wide. It flips every
+        # optional CUDA path in nixpkgs on, so nothing with such a path matches
+        # cache.nixos.org and it compiles here instead: enabling Monado needed
+        # local builds of cudnn, nccl, openvino, onnxruntime, opencv and more.
+        # The consumers that genuinely need CUDA ask for it themselves -
+        # services.ollama.acceleration = "cuda", pkgs.cudatoolkit and
+        # hardware.nvidia-container-toolkit in modules/nixos/hardware/nvidia.nix.
+        # Re-enable it per package (pkg.override { cudaSupport = true; }) rather
+        # than here.
+        #
+        # cudaCapabilities and cudaForwardCompat stay: cudaPackages reads them
+        # whatever sets cudaSupport, so they keep the packages that DO build
+        # CUDA targeted at this GPU (8.9 = RTX 4080) instead of every arch.
+        cudaCapabilities = ["8.9"];
         cudaForwardCompat = false;
         tarball-ttl = 0;
         permittedInsecurePackages = [
