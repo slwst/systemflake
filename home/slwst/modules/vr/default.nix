@@ -27,10 +27,15 @@ in {
   };
 
   config = mkIf cfg.enable {
-    # Nothing here touches monitors. The headset's pixel-clock budget is the
-    # windowManager module's business: SUPER+SHIFT+V (vr-display-toggle in
-    # modules/windowManager/hyprland.nix) drops the portrait panel to make
-    # room for the Vive's 297 MHz mode.
+    # Nothing here touches monitors. The headset's pixel-clock budget belongs
+    # to whichever compositor is running, and the only handling that exists is
+    # Hyprland's: SUPER+SHIFT+V, and the vr-display-toggle script beside it in
+    # modules/windowManager/hyprland.nix, drop the portrait panel to make room
+    # for the Vive's 297 MHz mode. That script is `exec hyprctl eval`, so it is
+    # on PATH under Plasma - epsilon's actual session - but cannot work there.
+    # No KWin equivalent yet, because it has not been needed: KWin leaves
+    # HDMI-A-1 connected-but-disabled instead of lighting the Vive as a desktop
+    # output. kscreen-doctor is the lever if that ever changes.
 
     # ~/.config/openxr/1/active_runtime.json is deliberately NOT managed here.
     #
