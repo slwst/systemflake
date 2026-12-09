@@ -205,6 +205,34 @@ in {
           # login.
           IPC_EXIT_WHEN_IDLE = "1";
 
+          # ...but not for a full minute, because the teardown is expensive
+          # off-headset. monado-service takes its Wayland DRM lease during
+          # compositor init, before any client attaches, so KWin loses the
+          # headset connector on every start and regains it on every stop. Both
+          # transitions make KWin recommit the output set on that DRM device,
+          # and on this host the primary monitor shares card1 with the headset:
+          # each one modesets the desktop black for about a second.
+          #
+          # That would be a fair price for starting a VR session, except that
+          # the clients waking the service are usually not VR sessions at all.
+          # Launching Steam with no title running is enough - Proton probes for
+          # a runtime with `d3ddriverquery64` and wine's `wineopenxr test
+          # instance`, each of which calls xrCreateInstance and exits about a
+          # second later. Measured on epsilon 2026-12-08: one Steam launch drove
+          # five start/stop cycles in 84 seconds, so ten modesets, for zero VR.
+          #
+          # Upstream's 5000 is far shorter than the gaps between those probes
+          # (max 40s observed), so each one paid the full cost. 60s outlasts the
+          # whole burst and collapses it into a single lease transition. The
+          # headset stays lit for up to a minute afterwards, which is the trade.
+          #
+          # Monado has no knob to defer the lease itself:
+          # XRT_COMPOSITOR_DISABLE_DEFERRED already defaults off and
+          # comp_window_direct_wayland_init leases regardless. Arguably the real
+          # bug is KWin's, since leasing a non-desktop connector should not
+          # disturb unrelated outputs - see bead systemflake-d6v.
+          IPC_EXIT_WHEN_IDLE_DELAY_MS = "60000";
+
           XRT_COMPOSITOR_SCALE_PERCENTAGE = toString cfg.renderScale;
         }
         // optionalAttrs cfg.lighthouse {
