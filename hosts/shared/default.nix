@@ -26,7 +26,6 @@
   services = {
     blueman.enable = true;
     fstrim.enable = true;
-    fwupd.enable = true;
     gvfs.enable = true;
     pcscd.enable = true;
     touchegg.enable = true;
