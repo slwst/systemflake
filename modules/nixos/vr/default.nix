@@ -7,6 +7,30 @@
 with lib; let
   cfg = config.modules.nixos.vr;
   nvidia = config.modules.nixos.hardware.nvidia.enable;
+
+  # XRT_COMPOSITOR_SCALE_PERCENTAGE per headset, as a percentage of the panel's
+  # own per-eye resolution. Monado's own default is 140, which is low for a
+  # panel as coarse as the Vive's: SteamVR asks AC for 1852x2056 on the same
+  # hardware, and 140 gives 1512x1680 - 33% fewer pixels, enough to make Monado
+  # look faster for the wrong reason. Measured on epsilon 2026-12-08: a lap at
+  # 171 (1846x2052, within 0.3% of SteamVR's target) was visibly sharper at the
+  # same frame rate, so the headroom was real.
+  headsetScale = {
+    # Monado's upstream default. For a headset not listed here.
+    generic = 140;
+
+    # HTC Vive, 1080x1200 per eye. 200 gives 2160x2400, which is 37% more
+    # pixels than the 171 that matched SteamVR and 2.3x Monado's own default.
+    # Safe for the display side either way: the render target is downscaled
+    # into the panel's 2160x1200@89.53 mode, so this never touches the pixel
+    # clock that the SteamVR -203 chain hangs on - it is purely GPU load.
+    vive = 200;
+
+    # Bigscreen Beyond 2e. PLACEHOLDER - deliberately native until measured on
+    # the hardware, because over-scaling an unknown panel is the worse error
+    # and this one is nothing like the Vive. Set it from a real session.
+    beyond2e = 100;
+  };
 in {
   options.modules.nixos.vr = {
     enable = mkEnableOption "OpenXR runtime support (SteamVR or Monado)";
@@ -56,6 +80,33 @@ in {
         hardware fine: it found the Vive and both base stations, solved their
         geometry, and the compositor leased HDMI-A-1 from KWin at
         2160x1200@89.53. Try true again after a Monado or SteamVR bump.
+      '';
+    };
+
+    headset = mkOption {
+      type = types.enum (attrNames headsetScale);
+      default = "generic";
+      description = ''
+        Which headset is plugged in. Only selects this host's default
+        `renderScale`; nothing else reads it. `generic` keeps Monado's own
+        default scale.
+      '';
+    };
+
+    renderScale = mkOption {
+      type = types.ints.between 50 400;
+      default = headsetScale.${cfg.headset};
+      defaultText = literalExpression "140, or the value for `headset`";
+      description = ''
+        Per-eye render target as a percentage of the headset's native panel
+        resolution, passed to Monado as XRT_COMPOSITOR_SCALE_PERCENTAGE. Only
+        consulted when `runtime = "monado"`; under SteamVR the per-application
+        resolution override in SteamVR's own settings owns this.
+
+        Read by monado-service, NOT by the application, because the compositor
+        is what computes the recommended target and reports it through
+        xrEnumerateViewConfigurationViews. Setting it in a game's launch
+        options or Steam environment therefore does nothing.
       '';
     };
 
@@ -153,6 +204,8 @@ in {
           # session begins and ends with the application rather than with a
           # login.
           IPC_EXIT_WHEN_IDLE = "1";
+
+          XRT_COMPOSITOR_SCALE_PERCENTAGE = toString cfg.renderScale;
         }
         // optionalAttrs cfg.lighthouse {
           STEAMVR_LH_ENABLE = "1";
