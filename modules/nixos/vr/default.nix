@@ -40,12 +40,22 @@ in {
 
     lighthouse = mkOption {
       type = types.bool;
-      default = true;
+      default = false;
       description = ''
         Use SteamVR's closed-source lighthouse driver for base-station tracking
         instead of Monado's libsurvive, which upstream still describes as not
         giving the best results on all hardware. Needs SteamVR installed. Only
         consulted when `runtime = "monado"`.
+
+        Defaults to false because true SEGFAULTS here. Monado 25.1.0 against
+        SteamVR 2.19.6 dies on a null call in
+        `Context::create(..., vector<vr::IServerTrackedDeviceProvider*>)` from
+        steamvr_lh_create_devices, taking monado-service with it (status
+        11/SEGV, measured on epsilon 2026-12-08) - an OpenVR driver interface
+        mismatch Monado does not guard against. libsurvive drives the same
+        hardware fine: it found the Vive and both base stations, solved their
+        geometry, and the compositor leased HDMI-A-1 from KWin at
+        2160x1200@89.53. Try true again after a Monado or SteamVR bump.
       '';
     };
 
