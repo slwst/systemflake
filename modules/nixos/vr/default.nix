@@ -110,6 +110,43 @@ in {
       '';
     };
 
+    socketActivation = mkOption {
+      type = types.bool;
+      default = false;
+      description = ''
+        Let monado.socket start monado-service on the first OpenXR connection.
+        Only consulted when `runtime = "monado"`.
+
+        Defaults to FALSE, which is a deliberate break from upstream, because
+        with it on this host hard-freezes. monado-service takes a Wayland DRM
+        lease on the headset connector during compositor init, before any
+        client attaches. KWin hands the connector over, fails to re-commit its
+        remaining outputs with EINVAL, and then retries the modeset ~5x/second
+        with no backoff for as long as the machine is left running. Only the
+        display pipeline wedges - input and audio keep working - so it presents
+        as a total freeze with a live keyboard and an uninterrupted voice call,
+        and the only way out is the reset button. Three forced resets on
+        epsilon between 2026-12-08 and 2026-12-10. See systemflake-d6v.
+
+        The point of turning this off is WHAT was holding the trigger. Not one
+        of those freezes came from a VR session: the clients waking the service
+        were `d3ddriverquery64` and `wineopenxr test instance`, Steam and wine
+        probing for a runtime on launch. Socket activation exists so a title can
+        bring the runtime up on demand, but on this host it mostly lets
+        unrelated software take a DRM lease behind the user's back. Starting a
+        VR session by hand costs one command; the probes get nothing to wake.
+
+            systemctl --user start monado.service
+
+        monado.service `requires` monado.socket, so that pulls the socket up
+        with it and the listener is there for the real client that follows.
+
+        Set it back to true once KWin can survive the lease handover - the
+        missing backoff is arguably the actual defect, and the lease itself is
+        legitimate.
+      '';
+    };
+
     openvrCompat = mkOption {
       type = types.bool;
       default = cfg.runtime == "monado";
@@ -169,6 +206,11 @@ in {
         highPriority = true;
       };
 
+      # Keep monado.socket out of sockets.target so nothing starts the
+      # runtime - and so nothing takes the headset's DRM lease - until asked.
+      # mkForce because the upstream module sets wantedBy unconditionally.
+      systemd.user.sockets.monado.wantedBy = mkIf (!cfg.socketActivation) (mkForce []);
+
       # pressure-vessel does not bind the OpenXR config into the container, so
       # a Steam title cannot see a host runtime without this. It is scoped to
       # Monado because of what it does: pressure-vessel mounts a fresh tmpfs
@@ -211,7 +253,13 @@ in {
           # headset connector on every start and regains it on every stop. Both
           # transitions make KWin recommit the output set on that DRM device,
           # and on this host the primary monitor shares card1 with the headset:
-          # each one modesets the desktop black for about a second.
+          # each one modesets the desktop black for about a second - or wedges
+          # it permanently, which is the same bug landing badly. If the lease
+          # arrives within ~2.5 minutes of a screen unlock, KWin's recommit
+          # fails with EINVAL and it retries ~5x/second forever; three forced
+          # resets on epsilon, 2026-12-08 through 2026-12-10. `socketActivation
+          # = false` is the actual guard against that and this delay is now
+          # only a comfort measure behind it. See systemflake-d6v.
           #
           # That would be a fair price for starting a VR session, except that
           # the clients waking the service are usually not VR sessions at all.
@@ -228,9 +276,10 @@ in {
           #
           # Monado has no knob to defer the lease itself:
           # XRT_COMPOSITOR_DISABLE_DEFERRED already defaults off and
-          # comp_window_direct_wayland_init leases regardless. Arguably the real
-          # bug is KWin's, since leasing a non-desktop connector should not
-          # disturb unrelated outputs - see bead systemflake-d6v.
+          # comp_window_direct_wayland_init leases regardless. The real bug is
+          # KWin's on both counts: leasing a non-desktop connector should not
+          # disturb unrelated outputs, and a modeset that returns EINVAL should
+          # not be retried without backoff until the machine is reset.
           IPC_EXIT_WHEN_IDLE_DELAY_MS = "60000";
 
           XRT_COMPOSITOR_SCALE_PERCENTAGE = toString cfg.renderScale;

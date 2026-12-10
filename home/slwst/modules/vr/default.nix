@@ -33,9 +33,27 @@ in {
     # modules/windowManager/hyprland.nix, drop the portrait panel to make room
     # for the Vive's 297 MHz mode. That script is `exec hyprctl eval`, so it is
     # on PATH under Plasma - epsilon's actual session - but cannot work there.
-    # No KWin equivalent yet, because it has not been needed: KWin leaves
-    # HDMI-A-1 connected-but-disabled instead of lighting the Vive as a desktop
-    # output. kscreen-doctor is the lever if that ever changes.
+    # There is no KWin equivalent, and under `runtime = "monado"` that is a
+    # real gap rather than a shrug. An earlier version of this comment said one
+    # "has not been needed, because KWin leaves HDMI-A-1 connected-but-disabled
+    # instead of lighting the Vive as a desktop output" - true under SteamVR,
+    # FALSE under Monado, whose compositor makes KWin lease that connector away
+    # during its own init.
+    #
+    # The severity differs with it. Under SteamVR an unsatisfiable display
+    # configuration is contained to the application, which fails with -203 and
+    # leaves the desktop alone. Under Monado the same handover lands on KWin's
+    # own output commit: it fails with EINVAL and KWin retries the modeset
+    # ~5x/second without backoff until the machine is reset. Three forced
+    # resets on epsilon between 2026-12-08 and 2026-12-10, every one of them
+    # triggered by a Steam runtime probe rather than a VR session. Note this is
+    # NOT the pixel-clock budget above - the portrait panel was already off and
+    # bandwidth was identical across the leases that froze and the ones that
+    # did not. See systemflake-d6v for the unlock-timing discriminator.
+    #
+    # So the lever that matters here is not kscreen-doctor. It is keeping
+    # monado-service from starting by accident at all - see `socketActivation`
+    # in modules/nixos/vr/default.nix.
 
     # ~/.config/openxr/1/active_runtime.json is deliberately NOT managed here.
     #
