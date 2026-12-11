@@ -19,12 +19,12 @@ with lib; let
     # Monado's upstream default. For a headset not listed here.
     generic = 140;
 
-    # HTC Vive, 1080x1200 per eye. 200 gives 2160x2400, which is 37% more
-    # pixels than the 171 that matched SteamVR and 2.3x Monado's own default.
-    # Safe for the display side either way: the render target is downscaled
-    # into the panel's 2160x1200@89.53 mode, so this never touches the pixel
-    # clock that the SteamVR -203 chain hangs on - it is purely GPU load.
-    vive = 200;
+    # HTC Vive, 1080x1200 per eye. 171 gives 1847x2052, which is what SteamVR
+    # recommended for the same panel, and 1.5x Monado's own default. Safe for
+    # the display side: the render target is downscaled into the panel's
+    # 2160x1200@89.53 mode, so this never touches the pixel clock that the
+    # SteamVR -203 chain hangs on - it is purely GPU load.
+    vive = 171;
 
     # Bigscreen Beyond 2e. PLACEHOLDER - deliberately native until measured on
     # the hardware, because over-scaling an unknown panel is the worse error
