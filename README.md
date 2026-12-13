@@ -18,6 +18,7 @@ optional modules for:
     - [hardware](modules/nixos/hardware) 🟩 nvidia desktop hardware config.  green go oss soon or it will be the last.
     - [steam](modules/nixos/steam) 🎮 provides steam with runtime configuration and helpful tools
     - [virtualization](modules/nixos/virtualization) ⚡ Enables docker, libvirtd, and podman
+    - [vr](modules/nixos/vr) 🥽 OpenXR runtime support, SteamVR or Monado
     - [windowManager](modules/nixos/windowManager) ✖ Configures X & i3wm with lightdm and light 🍙
 - [home manager](home/slwst) 🏠 modularized home configuration
     - [programs](home/slwst/modules/programs) 😸 kitty, discord, helix, etc

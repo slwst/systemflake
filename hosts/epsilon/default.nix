@@ -89,6 +89,18 @@
     steam.enable = true;
     simRig.enable = true;
 
+    # HTC Vive on lighthouse, tracked by libsurvive rather than SteamVR's
+    # driver, which segfaults Monado - see modules/nixos/vr. Monado took a DRM
+    # lease on HDMI-A-1 from KWin and ran Assetto Corsa in its OpenXR mode at
+    # the same performance SteamVR gave, so it is the runtime here now. Flip
+    # back to "steamvr" and re-login if that regresses; SteamVR re-registers
+    # itself on its next launch.
+    vr = {
+      enable = true;
+      runtime = "monado";
+      headset = "vive";
+    };
+
     #ai.enable = true;
 
     virtualization = {

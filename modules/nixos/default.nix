@@ -6,4 +6,5 @@
   steam = import ./steam;
   ai = import ./ai;
   simRig = import ./simRig;
+  vr = import ./vr;
 }

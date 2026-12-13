@@ -1,5 +1,6 @@
 {
   imports = [
+    ./fwupd.nix
     ./openssh.nix
     ./pipewire.nix
     ./plymouth.nix
