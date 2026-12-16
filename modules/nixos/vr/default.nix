@@ -211,6 +211,19 @@ in {
       # mkForce because the upstream module sets wantedBy unconditionally.
       systemd.user.sockets.monado.wantedBy = mkIf (!cfg.socketActivation) (mkForce []);
 
+      # ...and take it down with the service, or the first manual start arms
+      # socket activation for the rest of the login. monado.service requires
+      # the socket, so `systemctl --user start monado.service` brings it up,
+      # and nothing stopped it again when the service idle-exited: on epsilon
+      # 2026-12-15 the socket was still listening after IPC_EXIT_WHEN_IDLE,
+      # and Monado came back one second after an idle exit, just before AC's
+      # wineopenxr probe connected - the unattended DRM lease this option
+      # exists to prevent. BindsTo, not PartOf: PartOf only propagates an
+      # explicit stop job, and an idle exit is the service going inactive on
+      # its own. Checked with throwaway units: PartOf left the socket active
+      # after a clean self-exit, BindsTo stopped it.
+      systemd.user.sockets.monado.unitConfig.BindsTo = mkIf (!cfg.socketActivation) ["monado.service"];
+
       # pressure-vessel does not bind the OpenXR config into the container, so
       # a Steam title cannot see a host runtime without this. It is scoped to
       # Monado because of what it does: pressure-vessel mounts a fresh tmpfs
