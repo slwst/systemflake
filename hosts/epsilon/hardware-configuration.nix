@@ -14,6 +14,11 @@
   boot.initrd.luks.devices.luksroot = {
     device = "/dev/disk/by-label/cryptroot";
     allowDiscards = true;
+    # Unlock with the YubiKey's FIDO2 credential, touch only (enrolled with
+    # --fido2-with-client-pin=no), so it works blind at a black screen - see
+    # systemflake-t8r. With no key present, systemd-cryptsetup falls back to
+    # the passphrase keyslot, which is kept deliberately.
+    crypttabExtraOpts = ["fido2-device=auto"];
   };
 
   boot.initrd.availableKernelModules =
