@@ -14,6 +14,65 @@ with lib; let
   os = osConfig.modules.nixos.vr;
 
   steam = "${config.xdg.dataHome}/Steam";
+
+  wayvr = os.runtime == "monado";
+
+  # WayVR without tracked controllers. `handsfree set-mode hmd` makes the head
+  # the pointer; grab/click/scroll are then fed in over IPC. Measured against
+  # WayVR 26.8.0's source (backend/input.rs, openxr/helpers.rs) on epsilon,
+  # 2026-12-17:
+  #   - grab only latches if the pointer is on a grabbable overlay at the frame
+  #     it turns on; the overlay then follows the head until released
+  #   - `scroll` is a STATE, not an event: the value is applied every frame
+  #     until changed, so every step must be followed by `scroll 0` - left at
+  #     a value, it scrolls the desktop under the pointer indefinitely
+  #   - grabbed: scroll > 0 pushes away, < 0 pulls in; with click also held it
+  #     scales, and the scale grows the distance in proportion, so a scale is
+  #     usually followed by a pull
+  #   - a negative value must be passed after `--`, or clap takes "-1" for a
+  #     flag and the command fails without touching anything
+  wayvrUi = pkgs.writeShellApplication {
+    name = "wayvr-ui";
+    runtimeInputs = [pkgs.wayvr];
+    text = ''
+      hf() { wayvrctl handsfree "$@" >/dev/null 2>&1; }
+      step() { hf scroll -- "$1"; sleep "''${2:-0.15}"; hf scroll 0; }
+
+      case "''${1:-}" in
+        pointer) hf set-mode hmd ;;
+        grab) hf toggle grab ;;
+        drop) hf scroll 0; hf release click; hf release grab ;;
+        click) hf press click; sleep 0.1; hf release click ;;
+        farther) step 1 ;;
+        closer) step -1 ;;
+        bigger) hf press click; step 1; hf release click ;;
+        smaller) hf press click; step -1; hf release click ;;
+        recenter) wayvrctl show-hide >/dev/null 2>&1; sleep 0.8; wayvrctl show-hide >/dev/null 2>&1 ;;
+        toggle) wayvrctl show-hide >/dev/null 2>&1 ;;
+        *)
+          echo "usage: wayvr-ui pointer|grab|drop|click|farther|closer|bigger|smaller|recenter|toggle" >&2
+          exit 2
+          ;;
+      esac
+    '';
+  };
+
+  # Plasma global shortcuts for the above. Meta+Alt+arrows are taken by KWin's
+  # window switching, Meta+Alt+P cycles panels and Meta+Alt+R is Spectacle's
+  # default "record screen" (defaults are not written to kglobalshortcutsrc,
+  # so they do not show up in it), hence these letters.
+  wayvrKeys = {
+    pointer = "Meta+Alt+O";
+    grab = "Meta+Alt+G";
+    drop = "Meta+Alt+D";
+    click = "Meta+Alt+C";
+    farther = "Meta+Alt+W";
+    closer = "Meta+Alt+S";
+    bigger = "Meta+Alt+=";
+    smaller = "Meta+Alt+-";
+    recenter = "Meta+Alt+E";
+    toggle = "Meta+Alt+H";
+  };
 in {
   options.modules.vr = {
     enable = mkOption {
@@ -27,6 +86,48 @@ in {
   };
 
   config = mkIf cfg.enable {
+    # WayVR: desktop monitors as floating screens in the headset, for playing
+    # flat games in the Bigscreen Beyond. An OpenXR client, so it needs a
+    # running Monado and is started by hand (`wayvr`), after it. Without
+    # tracked controllers it is driven by wayvr-ui and the keys above: it
+    # starts with its screens hidden, so Meta+Alt+O then Meta+Alt+H. A flat
+    # image locked to the view means WayVR stopped submitting frames and
+    # Monado is replaying the last one - restart WayVR; nothing it is sent
+    # will show until then (seen once on epsilon, 2026-12-17, cause unknown).
+    home.packages = optionals wayvr [pkgs.wayvr wayvrUi];
+
+    # One hidden launcher per action; Plasma binds global shortcuts to
+    # desktop files, not to bare commands.
+    xdg.desktopEntries = mkIf wayvr (mapAttrs' (action: _:
+      nameValuePair "wayvr-ui-${action}" {
+        name = "WayVR: ${action}";
+        exec = "${wayvrUi}/bin/wayvr-ui ${action}";
+        noDisplay = true;
+      })
+    wayvrKeys);
+
+    # kglobalshortcutsrc is Plasma's own mutable file, so it cannot be a
+    # home-manager symlink; write just these keys into it on activation.
+    # On Plasma 6 kglobalaccel runs inside KWin and reads it only at startup,
+    # so new bindings take effect at the next login.
+    #
+    # Also unbinds the screen reader toggle, which owns Meta+Alt+S by default
+    # (unused here). Defaults never appear in kglobalshortcutsrc, so check the
+    # live registry for collisions instead: every component's
+    # allShortcutInfos under /component/* on org.kde.kglobalaccel, keys as Qt
+    # ints (Meta 0x10000000, Alt 0x08000000).
+    home.activation.wayvrShortcuts = mkIf wayvr (hm.dag.entryAfter ["writeBoundary"] (
+      concatStrings (mapAttrsToList (action: key: ''
+          run ${pkgs.kdePackages.kconfig}/bin/kwriteconfig6 --file kglobalshortcutsrc \
+            --group services --group wayvr-ui-${action}.desktop --key _launch ${escapeShellArg key}
+        '')
+        wayvrKeys)
+      + ''
+        run ${pkgs.kdePackages.kconfig}/bin/kwriteconfig6 --file kglobalshortcutsrc \
+          --group services --group org.kde.screenreader.desktop --key toggleScreenReader none
+      ''
+    ));
+
     # Nothing here touches monitors. The headset's pixel-clock budget belongs
     # to whichever compositor is running, and the only handling that exists is
     # Hyprland's: SUPER+SHIFT+V, and the vr-display-toggle script beside it in
