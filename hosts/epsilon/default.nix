@@ -83,6 +83,10 @@
       enable = true;
       efiSysMountPoint = "/boot";
       device = "nodev";
+      # The NVIDIA driver and its GSP firmware live in the initrd for early
+      # KMS (modules/nixos/hardware/nvidia.nix), making each ~123 MiB. The ESP
+      # is 511 MiB, so 3 generations + 1 during a switch would overflow it.
+      configurationLimit = 2;
     };
 
     hardware.nvidia.enable = true;
