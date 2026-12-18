@@ -20,6 +20,21 @@ in {
       "nvidia_uvm"
       "nvidia_drm"
     ];
+
+    # Early KMS: load the driver in the initrd so Plymouth's LUKS prompt is
+    # drawn by nvidia-drm on the real monitors. Without it the prompt goes
+    # through the firmware framebuffer, and the GPU's GOP picks a single
+    # output for that - with the Bigscreen Beyond on DP-2 at power-on it
+    # picked the headset, and boot sat at an invisible passphrase prompt
+    # (systemflake-toa). Plymouth skips non-desktop connectors, and the
+    # kernel flags the Beyond as one. Costs initrd size: the open modules
+    # pull their GSP firmware in with them.
+    boot.initrd.kernelModules = [
+      "nvidia"
+      "nvidia_modeset"
+      "nvidia_uvm"
+      "nvidia_drm"
+    ];
     /*
       "ibt=off"
       "CONFIG_DRM_SIMPLEDRM=y"
@@ -102,6 +117,18 @@ in {
             open = base.open.overrideAttrs (old: {
               patches = (old.patches or []) ++ [./patches/nvidia-bsb-dsc-fix.patch];
             });
+
+            # GSP firmware for Ampere and newer only. The *_tu10x blobs are
+            # for Turing, which an RTX 4080 (Ada) never loads, and they are
+            # ~30 MiB of incompressible data in every initrd now that the
+            # driver loads there (see boot.initrd.kernelModules above) - on a
+            # 511 MiB ESP holding three generations. The initrd builder only
+            # warns about the missing Turing files.
+            firmware = pkgs.runCommand "${base.firmware.name}-ga10x" {} ''
+              cp -r ${base.firmware} $out
+              chmod -R u+w $out
+              rm $out/lib/firmware/nvidia/*/*_tu10x.bin
+            '';
           };
         nvidiaSettings = true;
 

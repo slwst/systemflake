@@ -27,6 +27,16 @@ in {
       default = true;
       description = "Whether to use os-prober to detect other operating systems";
     };
+
+    configurationLimit = mkOption {
+      type = types.ints.positive;
+      default = 3;
+      description = ''
+        Generations kept in the boot menu, and so kernels and initrds kept on
+        the ESP. The installer copies a new initrd before deleting the oldest,
+        so the ESP must hold limit + 1 of them at peak.
+      '';
+    };
   };
 
   config = mkIf cfg.enable {
@@ -44,7 +54,7 @@ in {
         efiSupport = true;
         useOSProber = cfg.useOSProber;
         enableCryptodisk = true;
-        configurationLimit = 3;
+        configurationLimit = cfg.configurationLimit;
         gfxmodeEfi = "2560x1440";
       };
     };
