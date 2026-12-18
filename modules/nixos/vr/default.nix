@@ -8,6 +8,27 @@ with lib; let
   cfg = config.modules.nixos.vr;
   nvidia = config.modules.nixos.hardware.nvidia.enable;
 
+  # Monado main, not the 25.1.0 release nixpkgs ships. 25.1.0's steamvr_lh
+  # segfaults on the first call into SteamVR's lighthouse driver (see
+  # `lighthouse`), on 2.19.6 and again on 2.19.7, and main has months of
+  # steamvr_lh fixes since. Main also drives the Bigscreen Beyond 2e at its
+  # native 5088x2544@75 - plain SteamVR on Linux only gets 3840x1920@90.
+  # Verified on epsilon 2026-12-17 with hello_xr: image, lens correction,
+  # 6DoF tracking and frame pacing all good. nixpkgs' only patch touches
+  # shaders/layer.comp, which no longer exists on main, so it is dropped.
+  # This builds locally (a few minutes); bump rev and hash together.
+  monado = pkgs.monado.overrideAttrs {
+    version = "25.1.0-unstable-2026-12-17";
+    src = pkgs.fetchFromGitLab {
+      domain = "gitlab.freedesktop.org";
+      owner = "monado";
+      repo = "monado";
+      rev = "f00d9558bf51ad70ca84664b0b48434ace83becf";
+      hash = "sha256-rX+vAN+JUSxt50SUQyoxrw1GDPU6fL0t0nS48UwtgdE=";
+    };
+    patches = [];
+  };
+
   # XRT_COMPOSITOR_SCALE_PERCENTAGE per headset, as a percentage of the panel's
   # own per-eye resolution. Monado's own default is 140, which is low for a
   # panel as coarse as the Vive's: SteamVR asks AC for 1852x2056 on the same
@@ -26,9 +47,10 @@ with lib; let
     # SteamVR -203 chain hangs on - it is purely GPU load.
     vive = 171;
 
-    # Bigscreen Beyond 2e. PLACEHOLDER - deliberately native until measured on
-    # the hardware, because over-scaling an unknown panel is the worse error
-    # and this one is nothing like the Vive. Set it from a real session.
+    # Bigscreen Beyond 2e, 2544x2544 per eye at 75 Hz under Monado. Still a
+    # PLACEHOLDER: hello_xr at Monado's default 140 (3561x3561) looked good on
+    # 2026-12-17 but says nothing about a real game's GPU load, so this stays
+    # native until a lap of AC has been measured at a higher value.
     beyond2e = 100;
   };
 in {
@@ -53,12 +75,12 @@ in {
         registration on service start. Lighthouse tracking still wants SteamVR
         *installed* (see `lighthouse`), just not running as the runtime.
 
-        Monado's closure substitutes cleanly from cache.nixos.org (measured
-        2026-12-07: 7 paths, 144 MiB, nothing built locally). That is only true
-        because flake.nix no longer sets `cudaSupport` package-set-wide - with
-        it on, this switch meant local builds of cudnn, nccl, openvino,
-        onnxruntime, opencv, monado and basalt-monado. If someone turns global
-        CUDA back on, expect hours here.
+        Monado itself is built from git (see the `monado` binding above), a
+        few minutes locally. Its dependencies substitute cleanly from
+        cache.nixos.org, but only because flake.nix no longer sets
+        `cudaSupport` package-set-wide - with it on, this switch meant local
+        builds of cudnn, nccl, openvino, onnxruntime, opencv and basalt-monado.
+        If someone turns global CUDA back on, expect hours here.
       '';
     };
 
@@ -71,15 +93,21 @@ in {
         giving the best results on all hardware. Needs SteamVR installed. Only
         consulted when `runtime = "monado"`.
 
-        Defaults to false because true SEGFAULTS here. Monado 25.1.0 against
-        SteamVR 2.19.6 dies on a null call in
-        `Context::create(..., vector<vr::IServerTrackedDeviceProvider*>)` from
-        steamvr_lh_create_devices, taking monado-service with it (status
-        11/SEGV, measured on epsilon 2026-12-08) - an OpenVR driver interface
-        mismatch Monado does not guard against. libsurvive drives the same
-        hardware fine: it found the Vive and both base stations, solved their
-        geometry, and the compositor leased HDMI-A-1 from KWin at
-        2160x1200@89.53. Try true again after a Monado or SteamVR bump.
+        Required for the Bigscreen Beyond: libsurvive 1.01 (still the newest in
+        nixpkgs) has no Bigscreen USB IDs and never sees it. libsurvive does
+        drive the Vive and its base stations fine.
+
+        Works only with the Monado main build above. Release 25.1.0 segfaults
+        here: `Context::create` calls `Init` through an empty vtable slot on
+        the provider SteamVR's driver returns (status 11/SEGV on epsilon,
+        2026-12-08 against SteamVR 2.19.6 and 2026-12-17 against 2.19.7).
+
+        The Steam *client* opens the lighthouse radios over HID whenever
+        SteamVR is not running, which crashes monado-service from inside
+        driver_lighthouse.so. Quit Steam before starting Monado, or set
+        `power.autoLaunchSteamVROnButtonPress = false` in
+        ~/.local/share/Steam/config/steamvr.vrsettings - done by hand on
+        epsilon, since SteamVR rewrites that file.
       '';
     };
 
@@ -191,6 +219,7 @@ in {
     (mkIf (cfg.runtime == "monado") {
       services.monado = {
         enable = true;
+        package = monado;
 
         # Writes /etc/xdg/openxr/1/active_runtime.json ...
         defaultRuntime = true;
@@ -201,15 +230,32 @@ in {
         forceDefaultRuntime = true;
 
         # cap_sys_nice on monado-service, for the compute compositor's
-        # reprojection. Inert on NVIDIA, where async reprojection cannot work
-        # at all - that needs the AMD-only cap_sys_nice_begone kernel patch.
-        highPriority = true;
+        # reprojection. Off on NVIDIA: async reprojection cannot work there at
+        # all (that needs the AMD-only cap_sys_nice_begone kernel patch), and
+        # with the capability Monado asks for a REALTIME-priority compute
+        # queue, which has been reported to hang NVIDIA GPUs (Xid 51/154,
+        # Vulkan dead until reboot). Without it Monado takes a MEDIUM queue,
+        # which is what the working 2026-12-17 Beyond test ran on.
+        highPriority = !nvidia;
       };
 
       # Keep monado.socket out of sockets.target so nothing starts the
       # runtime - and so nothing takes the headset's DRM lease - until asked.
       # mkForce because the upstream module sets wantedBy unconditionally.
       systemd.user.sockets.monado.wantedBy = mkIf (!cfg.socketActivation) (mkForce []);
+
+      # ...and take it down with the service, or the first manual start arms
+      # socket activation for the rest of the login. monado.service requires
+      # the socket, so `systemctl --user start monado.service` brings it up,
+      # and nothing stopped it again when the service idle-exited: on epsilon
+      # 2026-12-15 the socket was still listening after IPC_EXIT_WHEN_IDLE,
+      # and Monado came back one second after an idle exit, just before AC's
+      # wineopenxr probe connected - the unattended DRM lease this option
+      # exists to prevent. BindsTo, not PartOf: PartOf only propagates an
+      # explicit stop job, and an idle exit is the service going inactive on
+      # its own. Checked with throwaway units: PartOf left the socket active
+      # after a clean self-exit, BindsTo stopped it.
+      systemd.user.sockets.monado.unitConfig.BindsTo = mkIf (!cfg.socketActivation) ["monado.service"];
 
       # pressure-vessel does not bind the OpenXR config into the container, so
       # a Steam title cannot see a host runtime without this. It is scoped to
@@ -241,6 +287,15 @@ in {
 
       systemd.user.services.monado.environment =
         {
+          XRT_COMPOSITOR_SCALE_PERCENTAGE = toString cfg.renderScale;
+        }
+        # Idle exit only makes sense when something can start the service again.
+        # Without socket activation it turns a hand-started session into a
+        # one-minute fuse that any probe lights: on epsilon 2026-12-17 Steam's
+        # launch probes connected at 19:01:53, Monado idle-exited at 19:02:43,
+        # and AC launched at 19:03:36 to XR_ERROR_RUNTIME_UNAVAILABLE. A manual
+        # session therefore runs until `systemctl --user stop monado.service`.
+        // optionalAttrs cfg.socketActivation {
           # Stop the service once the last OpenXR client disconnects.
           # monado.socket starts it again on the next connection, so a VR
           # session begins and ends with the application rather than with a
@@ -281,11 +336,15 @@ in {
           # disturb unrelated outputs, and a modeset that returns EINVAL should
           # not be retried without backoff until the machine is reset.
           IPC_EXIT_WHEN_IDLE_DELAY_MS = "60000";
-
-          XRT_COMPOSITOR_SCALE_PERCENTAGE = toString cfg.renderScale;
         }
         // optionalAttrs cfg.lighthouse {
           STEAMVR_LH_ENABLE = "1";
+
+          # The default 3s device search ends before the base stations report
+          # in ("Cannot add device after setup" twice on every start with the
+          # Beyond); 5s caught both in the hand test. Controllers and trackers
+          # must also be on before the service starts - there is no hotplug.
+          LH_DISCOVER_WAIT_MS = "5000";
         }
         // optionalAttrs nvidia {
           # Monado's Wayland direct mode. Without it the compositor takes the

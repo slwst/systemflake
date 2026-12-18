@@ -81,11 +81,31 @@ in {
 
         # should be one release behind latest or stable
         #package = config.boot.kernelPackages.nvidiaPackages.beta;
-        package = config.boot.kernelPackages.nvidiaPackages.latest;
+        #
+        # The open modules carry the Bigscreen Beyond DSC fix
+        # (patches/nvidia-bsb-dsc-fix.patch, from vronlinux.org /
+        # github.com/triple-groove/nvidia-bsb-dsc-fix, MIT). NVIDIA's DSC
+        # rate-control tables at 8bpc/8.0bpp deviate from VESA DSC 1.1, which
+        # shows up as blocks of colourful static in the headset on detailed
+        # content - seen on epsilon in AC under Monado, 2026-12-17. The second
+        # half forces max DP link config for the Beyond's EDID. It applied
+        # cleanly to 615.78.08, i.e. the stock driver still has the old
+        # tables; drop it once a release fixes them (NVIDIA said "we'll
+        # investigate" 2026-02-27). Only the open modules can be patched -
+        # the closed ones are binary - so this is also why `open` is on.
+        # Confirm it loaded with: journalctl -k | grep DP-WAR
+        package = let
+          base = config.boot.kernelPackages.nvidiaPackages.latest;
+        in
+          base
+          // {
+            open = base.open.overrideAttrs (old: {
+              patches = (old.patches or []) ++ [./patches/nvidia-bsb-dsc-fix.patch];
+            });
+          };
         nvidiaSettings = true;
 
-        # experimental
-        open = false;
+        open = true;
       };
     };
   };
