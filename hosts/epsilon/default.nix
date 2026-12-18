@@ -89,16 +89,18 @@
     steam.enable = true;
     simRig.enable = true;
 
-    # HTC Vive on lighthouse, tracked by libsurvive rather than SteamVR's
-    # driver, which segfaults Monado - see modules/nixos/vr. Monado took a DRM
-    # lease on HDMI-A-1 from KWin and ran Assetto Corsa in its OpenXR mode at
-    # the same performance SteamVR gave, so it is the runtime here now. Flip
-    # back to "steamvr" and re-login if that regresses; SteamVR re-registers
-    # itself on its next launch.
+    # Bigscreen Beyond 2e on DP-2, replacing the HTC Vive. Monado (built from
+    # git) tracking through SteamVR's lighthouse driver, since libsurvive
+    # cannot see the Beyond - see modules/nixos/vr. SteamVR also drove it, but
+    # the Beyond has no system button, so without a controller nothing gets
+    # past SteamVR's dashboard. Start a session by hand with
+    # `systemctl --user start monado.service` (socket activation is off), with
+    # Steam quit or its lighthouse watchdog disabled.
     vr = {
       enable = true;
       runtime = "monado";
-      headset = "vive";
+      lighthouse = true;
+      headset = "beyond2e";
     };
 
     #ai.enable = true;
