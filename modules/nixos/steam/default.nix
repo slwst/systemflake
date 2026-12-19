@@ -44,15 +44,42 @@ in {
       graphics.enable = true;
       graphics.enable32Bit = true;
     };
-      # work around for issue with capSysNice not working in gamescope.  even though it still
+    # work around for issue with capSysNice not working in gamescope.  even though it still
     # complains that it doesn't have cap nice ability to set it its own nice value.  ananicy
-    # is setting it -20 (highest priority).  this could probably go into its own config since
-    # ananicy-rules-cachyos has quality of life rules for a lot more then just gamescope.
-    # and games.
+    # sets it to nice -12 instead.
     services.ananicy = {
       enable = true;
       package = pkgs.ananicy-cpp;
-      rulesProvider = pkgs.ananicy-rules-cachyos;
+      # Only the rules wanted here, not ananicy-rules-cachyos's thousands. That
+      # set made the Steam client a "Launcher" - nice 16 and idle I/O - and
+      # every game Steam starts inherits that: Dawn of War IV hitched on
+      # epsilon, 2026-12-18, with all its threads at nice 16 and idle I/O
+      # while steamwebhelper ran at -4. It also pushed dbus-broker, udisksd
+      # and friends to nice 10 and sddm to 16. What is kept is its
+      # LowLatency_RT boost for gamescope (the reason ananicy is here) and for
+      # the audio stack and Xwayland, which Proton games draw through.
+      rulesProvider = pkgs.runCommandLocal "ananicy-rules" {} ''
+        mkdir $out
+        echo '${builtins.toJSON {
+          type = "LowLatency_RT";
+          nice = -12;
+          ioclass = "best-effort";
+        }}' > $out/00-types.types
+        ${concatMapStrings (name: ''
+            echo '${builtins.toJSON {
+              inherit name;
+              type = "LowLatency_RT";
+            }}' >> $out/00-default.rules
+          '') [
+            "gamescope"
+            "gamescope-wl"
+            "gamescopereaper"
+            "Xwayland"
+            "pipewire"
+            "pipewire-pulse"
+            "wireplumber"
+          ]}
+      '';
     };
 
     boot.kernelParams = [
