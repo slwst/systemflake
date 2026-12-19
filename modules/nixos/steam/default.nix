@@ -38,7 +38,15 @@ in {
         ];
       };
     };
-    programs.gamemode.enable = true;
+    programs.gamemode = {
+      enable = true;
+      # Without renice gamemode leaves a game's priority alone - it stayed at
+      # nice 0 under `gamemoderun` on epsilon, 2026-12-19. This puts the
+      # game's threads at nice -4 while gamemode is active; it needs the user
+      # in the gamemode group (hosts/shared/users.nix). Opt-in per game with
+      # `gamemoderun %command%` in its Steam launch options.
+      settings.general.renice = 4;
+    };
     hardware = {
       steam-hardware.enable = true;
       graphics.enable = true;
