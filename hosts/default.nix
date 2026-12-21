@@ -7,6 +7,8 @@
     [
       inputs.catppuccin.nixosModules.catppuccin
       inputs.home-manager.nixosModules.home-manager
+      # inert until services.beyond-ctl.enable; modules/nixos/vr turns it on
+      inputs.beyond-ctl.nixosModules.default
       {
         home-manager = {
           useGlobalPkgs = true;

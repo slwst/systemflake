@@ -115,9 +115,31 @@ in {
       type = types.enum (attrNames headsetScale);
       default = "generic";
       description = ''
-        Which headset is plugged in. Only selects this host's default
-        `renderScale`; nothing else reads it. `generic` keeps Monado's own
-        default scale.
+        Which headset is plugged in. Selects this host's default
+        `renderScale` and, for `beyond2e`, the default `beyondFanSpeed`.
+        `generic` keeps Monado's own default scale.
+      '';
+    };
+
+    beyondFanSpeed = mkOption {
+      type = types.nullOr (types.ints.between 40 100);
+      default =
+        if cfg.headset == "beyond2e"
+        then 60
+        else null;
+      defaultText = literalExpression ''60 when `headset = "beyond2e"`, else null'';
+      description = ''
+        Bigscreen Beyond fan speed in percent, applied by beyond-ctl
+        (services.beyond-ctl) every time the headset connects. null leaves
+        beyond-ctl off. 40 is the floor Bigscreen's own utility allows.
+
+        The headset keeps no setting across a power cycle: every connect comes
+        up with the fan OFF, the LED blue and brightness at 100% (verified on
+        firmware 0.3.19, 2026-12-21). So this is applied on every connect by a
+        udev-triggered oneshot, not once. Re-apply by hand with
+        `systemctl start beyond-ctl-apply`; `beyond-ctl status` and
+        `beyond-ctl fan N` work without root. A set command during a running
+        Monado session was verified harmless.
       '';
     };
 
@@ -215,6 +237,14 @@ in {
       # below, not here. It is actively harmful under SteamVR - see the note
       # there, which records what it did on this host.
     }
+
+    # Independent of the runtime: the fan is off at every connect either way.
+    (mkIf (cfg.beyondFanSpeed != null) {
+      services.beyond-ctl = {
+        enable = true;
+        fanSpeed = cfg.beyondFanSpeed;
+      };
+    })
 
     (mkIf (cfg.runtime == "monado") {
       services.monado = {

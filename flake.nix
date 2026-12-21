@@ -14,6 +14,14 @@
     # by devflake's own lock, so its nixpkgs deliberately does not follow ours.
     devflake.url = "github:slwst/devflake/v0.2.0";
 
+    # Bigscreen Beyond fan, brightness and LED control over its HID channel; see
+    # modules/nixos/vr. Its devflake input only feeds its own devshell.
+    beyond-ctl = {
+      url = "github:slwst/beyond-ctl/v0.1.0";
+      inputs.nixpkgs.follows = "nixpkgs";
+      inputs.devflake.follows = "devflake";
+    };
+
     home-manager = {
       url = "github:nix-community/home-manager";
       inputs.nixpkgs.follows = "nixpkgs";
